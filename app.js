@@ -16,7 +16,7 @@ let exhaustionStore={code:'',value:null};
 const jsonMemoryCache=new Map(),jsonInFlight=new Map(),textMemoryCache=new Map(),textInFlight=new Map(),jsonTransportPreference=new Map(),textTransportPreference=new Map();
 const quickRankingMemoryCache=new Map(),quickRankingInFlight=new Map();let quickRankingsStarted=false;
 const FAVORITES_KEY='stockInsightProFavorites';
-function getFavorites(){try{const v=JSON.parse(localStorage.getItem(FAVORITES_KEY)||'[]');return Array.isArray(v)?v.filter(x=>x&&/^\d{6}$/.test(String(x.code||''))).map(x=>({code:String(x.code),name:String(x.name||x.code)})):[]}catch{return []}}
+function getFavorites(){try{const v=JSON.parse(localStorage.getItem(FAVORITES_KEY)||'[]');return Array.isArray(v)?v.filter(x=>x&&/^[0-9A-Z]{6}$/.test(String(x.code||'').toUpperCase())).map(x=>({code:String(x.code),name:String(x.name||x.code)})):[]}catch{return []}}
 function saveFavorites(items){try{localStorage.setItem(FAVORITES_KEY,JSON.stringify(items))}catch{}}
 function updateFavoriteButton(){const b=$('fav');if(!b)return;const active=!!current.code&&getFavorites().some(x=>x.code===current.code);b.textContent=active?'★':'☆';b.title=active?'관심종목 해제':'관심종목 추가';b.setAttribute('aria-label',b.title);b.style.color=active?'#d8b153':''}
 function renderFavorites(){const box=$('favorite-list'),count=$('favorite-count');if(!box)return;const items=getFavorites();if(count)count.textContent=`${items.length}개`;if(!items.length){box.innerHTML='<span class="quick-loading">종목 옆의 ☆를 눌러 관심종목을 추가하세요.</span>';return}box.innerHTML=items.map(x=>`<span class="favorite-chip"><button class="favorite-load" data-code="${x.code}" data-name="${escapeHtml(x.name)}" title="${escapeHtml(x.name)} 상세정보 보기">★ ${escapeHtml(x.name)} <small>${x.code}</small></button><button class="favorite-remove" data-remove-code="${x.code}" aria-label="${escapeHtml(x.name)} 관심종목 해제" title="관심종목 해제">×</button></span>`).join('');box.querySelectorAll('[data-code]').forEach(b=>b.onclick=()=>load(b.dataset.code,b.dataset.name));box.querySelectorAll('[data-remove-code]').forEach(b=>b.onclick=()=>{const next=getFavorites().filter(x=>x.code!==b.dataset.removeCode);saveFavorites(next);renderFavorites();updateFavoriteButton()})}
@@ -812,8 +812,30 @@ function updateFairPricesFromVisibleMetrics(){
 }
 
 function render(s){current={...current,...s};{const ex=num(s.foreignFloat);if(ex!==null)exhaustionStore={code:s.code||current.code,value:ex};if(ex!==null&&dailyRowsStore.has(current.code)&&foreignStore.get(current.code)?.from)loadChartPeriod(dailyChartPeriod)}updateFavoriteButton();renderFavorites();$('name').textContent=s.name||'종목명';$('code').textContent=s.code||'';$('price').childNodes[0].textContent=(s.price||blank)+' ';$('change').textContent=s.change||'시세 정보 없음';for(const k of ['per','pbr','eps','cap','annualOp','ttmOp','ttmNet','roe','debt','foreignFloat','annualMultiple','ttmMultiple','estTtmMultiple','target','opinion'])if($(k)){const value=s[k]||blank;$(k).textContent=value;const text=String(value).trim();const negative=/^\s*[-−]/.test(text)||/\(\s*[-−]\s*\d/.test(text);$(k).style.color=negative?'#3979d8':''}updateFairPricesFromVisibleMetrics();const debtText=String(s.debt??'').replace(/,/g,'');const debtMatch=debtText.match(/[-+]?\d+(?:\.\d+)?/);const debtValue=debtMatch?Number(debtMatch[0]):null;if($('debt'))$('debt').style.color=debtValue!==null&&debtValue>200?'#3979d8':debtValue!==null&&debtValue>100?'#f39a28':'';$('epsRows').innerHTML=(s.epsRows||[]).map(r=>{const v=String(r[1]??'');const negative=/^\s*[-−]/.test(v);return `<div>${escapeHtml(r[0])}<b style="color:${negative?'#3979d8':'var(--text)'}">${escapeHtml(v)}</b></div>`}).join('')||'<div>분기 EPS 자료 없음</div>';const ch=s.change||'';$('change').style.color=/▲|\+/.test(ch)?'#df5967':/▼/.test(ch)?'#3979d8':'';$('price').style.color=$('change').style.color||'var(--text)';renderChart(s.quarters||[]);if(dailyChartPeriod==='day'&&!dailyRowsStore.has(current.code)){if(s.dailyPrices)renderDailyChart(s.dailyPrices,'day');else renderDailyChart([], 'day')}}
-function normalize(item){const code=String(item.code||item.itemCode||item.stockCode||item.reutersCode||'').replace(/\D/g,'');return code?{name:item.name||item.stockName||item.itemName||code,code:code.padStart(6,'0')}:null}
-async function search(q){if(/^\d{6}$/.test(q))return[{name:seed.find(x=>x.code===q)?.name||q,code:q}];const d=await first([`${API}/front-api/search/autoComplete?query=${encodeURIComponent(q)}&target=stock,index,marketindicator,coin,ipo`]);const a=d?.result?.items||d?.items||d?.result||[];return(Array.isArray(a)?a:[]).map(normalize).filter(Boolean).slice(0,12)}
+function normalize(item){
+ if(!item||typeof item!=='object')return null;
+ let rawCode=item.code??item.itemCode??item.stockCode??item.stock_code??item.symbolCode??item.reutersCode??item.itemcode;
+ let rawName=item.name??item.stockName??item.itemName??item.stock_name??item.itemname;
+ // 네이버 신규 상장주는 0091L0처럼 영문자가 포함된 6자리 종목코드를 사용한다.
+ let code=String(rawCode??'').trim().toUpperCase().replace(/^A(?=\\d{6}$)/,'').replace(/\\.KS$|\\.KQ$/,'');
+ const match=code.match(/[0-9A-Z]{6}/);code=match?match[0]:'';
+ const name=String(rawName??'').trim();
+ return code&&name?{name,code}:null;
+}
+async function search(q){
+ const query=String(q||'').trim().toUpperCase();
+ if(/^[0-9A-Z]{6}$/.test(query))return[{name:seed.find(x=>x.code===query)?.name||query,code:query}];
+ const url=`${API}/front-api/search/autoComplete?query=${encodeURIComponent(q)}&target=stock,index,marketindicator,coin,ipo`;
+ const d=await first([url]);
+ let a=d?.result?.items||d?.items||d?.result||[];
+ let parsed=(Array.isArray(a)?a:[]).map(normalize).filter(Boolean);
+ // 응답 래퍼/필드가 달라지는 경우에도 주식 자동완성 결과를 놓치지 않도록 한 단계 더 탐색
+ if(!parsed.length&&d&&typeof d==='object'){
+  const candidates=Object.values(d).find(v=>Array.isArray(v));
+  if(candidates)parsed=candidates.map(normalize).filter(Boolean);
+ }
+ return parsed.filter((x,i,all)=>all.findIndex(y=>y.code===x.code)===i).slice(0,12);
+}
 function showResults(items,q,msg=''){const box=$('results');box.hidden=!q;if(msg){box.innerHTML=`<div class="result">${escapeHtml(msg)}</div>`;return}if(!items.length){box.innerHTML='<div class="result">검색 결과가 없습니다.</div>';return}box.innerHTML=items.map(x=>`<button class="result" data-code="${x.code}" data-name="${escapeHtml(x.name)}">${escapeHtml(x.name)}<small>${x.code}</small> ›</button>`).join('');box.querySelectorAll('[data-code]').forEach(b=>b.onclick=()=>load(b.dataset.code,b.dataset.name))}
 
 // 공유 URL에서 종목을 자동으로 찾아 기존 상세 화면으로 연결한다. 기존 검색/조회 흐름은 그대로 사용한다.
@@ -851,16 +873,16 @@ function initialStockFromUrl(){
    try{
     const u=new URL(candidate);
     const fromQuery=u.searchParams.get('code')||u.searchParams.get('itemCode');
-    if(fromQuery&&/^\d{6}$/.test(fromQuery))return{code:fromQuery};
-    const match=u.pathname.match(/(?:domestic\/stock\/|item\/)(\d{6})/);
+    if(fromQuery&&/^[0-9A-Z]{6}$/i.test(fromQuery))return{code:fromQuery.toUpperCase()};
+    const match=u.pathname.match(/(?:domestic\/stock\/|item\/)([0-9A-Z]{6})/);
     if(match)return{code:match[1]};
    }catch{}
-   const match=candidate.match(/(?:code=|domestic(?:%2F|\/)stock(?:%2F|\/))(\d{6})/i);
+   const match=candidate.match(/(?:code=|domestic(?:%2F|\/)stock(?:%2F|\/))([0-9A-Z]{6})/i);
    if(match)return{code:match[1]};
    return null;
   }
   candidate=candidate.trim();
-  if(/^\d{6}$/.test(candidate))return{code:candidate};
+  if(/^[0-9A-Z]{6}$/i.test(candidate))return{code:candidate.toUpperCase()};
   return candidate?{name:candidate}:null;
  }catch{return null}
 }
@@ -1442,7 +1464,7 @@ function renderDartFinancials(data){
 }
 let dartFinancialRequestId=0;
 async function loadDartFinancials(){
- const code=current.code;if(!/^\d{6}$/.test(code||''))return;
+ const code=current.code;if(!/^[0-9A-Z]{6}$/.test(String(code||'').toUpperCase()))return;
  const requestId=++dartFinancialRequestId;
  const isCurrent=()=>requestId===dartFinancialRequestId&&current.code===code;
  const status=$('dartFinancialStatus'),body=$('dartFinancialRows');
@@ -1629,7 +1651,7 @@ function renderNaverInvestment(data){
  const status=$('naverInvestmentStatus');if(status){const count=rows.length;status.textContent=`네이버증권 투자지표 원본 · ${naverInvestmentPeriod==='annual'?'최근 4년':'최근 6개 분기'} · ${count}개 기간`;}
 }
 async function loadNaverInvestment(code,force=false){
- if(!/^\d{6}$/.test(code||''))return;
+ if(!/^[0-9A-Z]{6}$/.test(String(code||'').toUpperCase()))return;
  if(!force&&naverInvestmentLoadedCode===code&&naverInvestmentCache){renderNaverInvestment(naverInvestmentCache);return;}
  if(naverInvestmentInFlightCode===code)return;
  naverInvestmentInFlightCode=code;
@@ -1722,7 +1744,7 @@ function renderDartFundamentals(data){
  const status=$('dartFundamentalStatus');if(status){const es=data.ebitdaSource;status.textContent=`${data.companyName||current.name} · ${data.fsDiv==='CFS'?'연결재무제표':'별도재무제표'} · ${data.quarters?.length||0}개 분기 · ${data.annual?.length||0}개 연도 · EBITDA: ${es?.ok?'네이버 원본 적용':`조회 실패 (${es?.message||'원본 없음'})`} · 매 조회 최신 데이터`; }
 }
 async function loadDartFundamentals(force=false){
- const code=current?.code;if(!/^\d{6}$/.test(code||''))return;
+ const code=current?.code;if(!/^[0-9A-Z]{6}$/.test(String(code||'').toUpperCase()))return;
  if(!force&&dartFundamentalLoadedCode===code&&dartFundamentalCache)return;
  if(dartFundamentalInFlightCode===code)return;
  const requestId=++dartFundamentalRequestId;
